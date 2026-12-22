@@ -29,7 +29,7 @@ private:
             _face.update();
             if (!xTaskDelayUntil(&lastWake, FRAME_PERIOD)) {
                 lastWake = xTaskGetTickCount();
-                vTaskDelay(pdMS_TO_TICKS(5));
+                vTaskDelay(1);
             }
         }
     }

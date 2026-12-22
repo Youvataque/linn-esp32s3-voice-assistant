@@ -24,5 +24,4 @@ struct FacePose {
     float crtW = 0.0f;
     float crtH = 0.0f;
     float glow = 0.0f;
-    float beam = 0.0f;
 };

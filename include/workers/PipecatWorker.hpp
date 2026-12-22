@@ -1,18 +1,23 @@
 #pragma once
 
 #include "services/bridge/PipecatWsService.hpp"
+#include "services/primitive/AdpcmService.hpp"
 #include "services/primitive/WakeWordService.hpp"
 #include "types/AudioChunk.hpp"
 #include "workers/MicWorker.hpp"
 #include <cstdint>
+#include <cstring>
+#include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
 ////////////////////////////////////////////////////////////////////////////////
 // Worker FreeRTOS (Core 0) aiguillant le flux micro propre entre le wakeword
-// en veille et le streaming WebSocket Pipecat lorsque la session est active.
+// en veille et le streaming WebSocket Pipecat par paquets de 64 ms.
 class PipecatWorker {
 private:
+    static constexpr size_t TX_BATCH_CHUNKS = 4;
+    static constexpr size_t TX_BATCH_SAMPLES = CHUNK_SIZE * TX_BATCH_CHUNKS;
 
     PipecatWsService& _wsClient;
     MicWorker& _mic;
@@ -27,9 +32,14 @@ private:
     }
 
     ////////////////////////////////////////////////////////////////////////////
-    // Boucle infinie gérant le WebSocket Pipecat en appel et la détection
-    // locale du mot de réveil "ok linn" pendant la veille.
+    // Boucle infinie gérant le WebSocket Pipecat (trames IMA ADPCM de 64 ms)
+    // et la détection locale du mot de réveil "ok linn" pendant la veille.
     void run() {
+        int16_t txBatch[TX_BATCH_SAMPLES];
+        uint8_t adpcmBuf[AdpcmService::encodedSize(TX_BATCH_SAMPLES)];
+        size_t txSamples = 0;
+        int32_t adpcmStep = 0;
+
         while (true) {
             _wsClient.loop();
 
@@ -37,13 +47,27 @@ private:
 
             if (_wsClient.isConnected()) {
                 _wasActive = true;
-                if (_mic.listen(audio)) {
-                    _wsClient.sendBin(
-                        reinterpret_cast<const uint8_t *>(audio.samples),
-                        audio.size * sizeof(int16_t)
-                    );
+                while (_mic.listen(audio)) {
+                    memcpy(&txBatch[txSamples], audio.samples, audio.size * sizeof(int16_t));
+                    txSamples += audio.size;
+
+                    if (txSamples >= TX_BATCH_SAMPLES) {
+                        size_t encodedBytes = AdpcmService::encode(
+                            txBatch,
+                            txSamples,
+                            adpcmBuf,
+                            sizeof(adpcmBuf),
+                            adpcmStep
+                        );
+                        if (encodedBytes > 0) {
+                            _wsClient.sendBin(adpcmBuf, encodedBytes);
+                        }
+                        txSamples = 0;
+                    }
                 }
             } else if (!_wsClient.isActive()) {
+                txSamples = 0;
+                adpcmStep = 0;
                 if (_wasActive) {
                     _wasActive = false;
                     _wakeWord.reset();
@@ -59,6 +83,8 @@ private:
                     }
                 }
             } else {
+                txSamples = 0;
+                adpcmStep = 0;
                 _wasActive = true;
                 _mic.clear();
             }
@@ -82,14 +108,15 @@ public:
     void start() {
         if (_taskHandle != nullptr) return ;
 
-        xTaskCreatePinnedToCore(
+        xTaskCreatePinnedToCoreWithCaps(
             taskEntry,
             "Pipecat",
             8192,
             this,
             2,
             &_taskHandle,
-            0
+            0,
+            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT
         );
     }
 };

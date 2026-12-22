@@ -82,7 +82,7 @@ private:
     }
 
     ////////////////////////////////////////////////////////////////////////////
-    // Avance l'allumage CRT, le faisceau, les ressorts de pose et le clignement.
+    // Avance l'allumage CRT, les ressorts de pose et le clignement des yeux.
     void updatePose(Emotion emotion, float dt) {
         _time += dt;
         updateIdleGaze();
@@ -98,7 +98,6 @@ private:
             _pose.crtH = open * (crtT < 0.55f ? 1.06f : 1.0f);
             _pose.glow = std::max(0.0f, 1.0f - (crtT - 0.25f) / 0.75f);
         }
-        _pose.beam = fmodf(_time, 2.0f) / 2.0f;
 
         FacePose target = FacePatterns::computePose(emotion, _time, _idleLookX, _idleLookY);
 
@@ -132,7 +131,7 @@ public:
     FaceService(LinnDisplay& display): _display(display), _canvas(&display) {}
 
     ////////////////////////////////////////////////////////////////////////////
-    // Initialise l'écran ST7789 en paysage 320x170 et alloue le sprite en PSRAM.
+    // Initialise l'écran ST7789 en paysage 320x170 et alloue le sprite PSRAM.
     void begin() {
         _display.init();
         _display.setRotation(LANDSCAPE_ROTATION);
@@ -208,7 +207,7 @@ public:
         if (!_initialized) return;
 
         uint32_t now = millis();
-        float dt = std::clamp(static_cast<float>(now - _lastFrameMs) / 1000.0f, 0.001f, 0.05f);
+        float dt = std::clamp(static_cast<float>(now - _lastFrameMs) / 1000.0f, 0.001f, 0.25f);
         _lastFrameMs = now;
 
         bool shouldSleep = _idleTimerActive.load()

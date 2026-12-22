@@ -60,16 +60,16 @@ Brochage défini dans [`include/config/Pins.hpp`](include/config/Pins.hpp) :
 
 | Périphérique | Signal | GPIO |
 | :--- | :--- | :---: |
-| **Écran ST7789 (SPI)** | `BLK` (rétroéclairage PWM) | `1` |
-| **Écran ST7789 (SPI)** | `CS` | `2` |
+| **Écran ST7789 (SPI)** | `SDA` (MOSI) | `1` |
+| **Écran ST7789 (SPI)** | `BLK` (rétroéclairage PWM) | `2` |
 | **Écran ST7789 (SPI)** | `SCL` (SCLK) | `4` |
-| **Écran ST7789 (SPI)** | `SDA` (MOSI) | `40` |
-| **Écran ST7789 (SPI)** | `RES` | `41` |
-| **Écran ST7789 (SPI)** | `DC` | `42` |
-| **Audio I2S Full-Duplex** | `BCLK` (MAX98357A) + `SCK` (INMP441) | `15` |
-| **Audio I2S Full-Duplex** | `LRC` (MAX98357A) + `WS` (INMP441) | `16` |
-| **Audio I2S Full-Duplex** | `DIN` (MAX98357A, sortie TX) | `17` |
-| **Audio I2S Full-Duplex** | `SD` (INMP441, entrée RX) | `18` |
+| **Écran ST7789 (SPI)** | `RES` | `40` |
+| **Écran ST7789 (SPI)** | `DC` | `41` |
+| **Écran ST7789 (SPI)** | `CS` | `42` |
+| **Audio I2S Full-Duplex** | `SD` (INMP441, entrée RX) | `5` |
+| **Audio I2S Full-Duplex** | `BCLK` (MAX98357A) + `SCK` (INMP441) | `6` |
+| **Audio I2S Full-Duplex** | `LRC` (MAX98357A) + `WS` (INMP441) | `7` |
+| **Audio I2S Full-Duplex** | `DIN` (MAX98357A, sortie TX) | `15` |
 
 ---
 

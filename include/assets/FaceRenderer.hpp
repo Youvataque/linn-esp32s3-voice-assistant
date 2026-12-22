@@ -10,7 +10,7 @@
 
 ////////////////////////////////////////////////////////////////////////////////
 // Moteur de dessin procédural du visage CRT de Linn sur écran SPI 320x170
-// couleur (grille phosphorée, faisceau, scanlines et allumage cathodique).
+// couleur (fond noir pur, scanlines et allumage cathodique).
 class FaceRenderer {
 private:
     ////////////////////////////////////////////////////////////////////////////
@@ -62,7 +62,7 @@ private:
         float radius,
         uint32_t color
     ) {
-        constexpr int STEPS = 18;
+        constexpr int STEPS = 10;
         float prevX = x0;
         float prevY = y0;
 
@@ -75,44 +75,6 @@ private:
             prevX = px;
             prevY = py;
         }
-    }
-
-    ////////////////////////////////////////////////////////////////////////////
-    // Dessine la grille phosphorée d'arrière-plan du tube cathodique (grille).
-    static void drawCrtGrid(lgfx::LGFX_Sprite& canvas, const FacePose& pose) {
-        float sx = std::max(0.01f, pose.crtW);
-        float sy = std::max(0.015f, pose.crtH);
-        int32_t hThickness = std::max<int32_t>(1, static_cast<int32_t>(roundf(2.0f * sy)));
-
-        for (int32_t y = 6; y < FacePatterns::SCREEN_H; y += 6) {
-            int32_t gy = static_cast<int32_t>(roundf(toGlassY(pose, static_cast<float>(y))));
-            canvas.fillRect(0, gy, FacePatterns::SCREEN_W, hThickness, FacePatterns::COLOR_GRID);
-        }
-
-        for (int32_t dx = -156; dx <= 156; dx += 12) {
-            int32_t gx = static_cast<int32_t>(roundf(FacePatterns::SCREEN_CX + dx * sx));
-            canvas.drawFastVLine(gx, 0, FacePatterns::SCREEN_H, FacePatterns::COLOR_GRID);
-        }
-    }
-
-    ////////////////////////////////////////////////////////////////////////////
-    // Dessine le faisceau de balayage cathodique descendant (boucle de 2 s).
-    static void drawCrtBeam(lgfx::LGFX_Sprite& canvas, const FacePose& pose) {
-        float sy = std::max(0.015f, pose.crtH);
-        float rawBeamY = -30.0f + pose.beam * (FacePatterns::SCREEN_H + 60.0f);
-        float beamY = toGlassY(pose, rawBeamY);
-
-        int32_t haloH = std::max<int32_t>(2, static_cast<int32_t>(roundf(28.0f * sy)));
-        int32_t coreH = std::max<int32_t>(1, static_cast<int32_t>(roundf(3.0f * sy)));
-
-        canvas.fillRect(
-            0, static_cast<int32_t>(roundf(beamY - haloH * 0.5f)),
-            FacePatterns::SCREEN_W, haloH, FacePatterns::COLOR_BEAM
-        );
-        canvas.fillRect(
-            0, static_cast<int32_t>(roundf(beamY - coreH * 0.5f)),
-            FacePatterns::SCREEN_W, coreH, FacePatterns::COLOR_PATTERN
-        );
     }
 
     ////////////////////////////////////////////////////////////////////////////
@@ -189,7 +151,7 @@ private:
         float svgCx, float svgCy,
         float svgHalfW, float svgAmp
     ) {
-        constexpr int STEPS = 28;
+        constexpr int STEPS = 16;
         float radius = 4.0f * std::min(1.0f, std::max(0.2f, pose.crtH));
         float prevX = toX(pose, svgCx - svgHalfW);
         float prevY = toY(pose, svgCy);
@@ -480,8 +442,6 @@ public:
             int32_t clipY = (FacePatterns::SCREEN_H - clipH) / 2;
 
             canvas.setClipRect(clipX, clipY, clipW, clipH);
-            drawCrtGrid(canvas, pose);
-            drawCrtBeam(canvas, pose);
             drawEyes(canvas, pose);
             drawEyebrows(canvas, pose);
             drawShameBlush(canvas, pose);

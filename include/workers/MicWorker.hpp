@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/queue.h>
@@ -100,26 +101,28 @@ public:
     void start() {
         if (_feedTaskHandle != nullptr) return ;
 
-        _queue = xQueueCreate(16, sizeof(AudioChunk));
+        _queue = xQueueCreateWithCaps(16, sizeof(AudioChunk), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 
-        xTaskCreatePinnedToCore(
+        xTaskCreatePinnedToCoreWithCaps(
             feedTaskEntry,
             "MicFeed",
             8192,
             this,
             2,
             &_feedTaskHandle,
-            1
+            1,
+            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT
         );
 
-        xTaskCreatePinnedToCore(
+        xTaskCreatePinnedToCoreWithCaps(
             fetchTaskEntry,
             "MicFetch",
             8192,
             this,
             2,
             &_fetchTaskHandle,
-            1
+            1,
+            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT
         );
     }
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ESP_I2S.h"
+#include "config/AudioBusConfig.hpp"
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -11,7 +11,7 @@
 class SpeakerService {
 private:
     std::atomic<float> _volume = 0.5f;
-    I2SClass& _i2s;
+    AudioBus& _bus;
 
     ////////////////////////////////////////////////////////////////////////////
     // Applique le gain _volume sur chaque échantillon PCM 16-bit et le décale
@@ -24,8 +24,8 @@ private:
     }
 public:
     ////////////////////////////////////////////////////////////////////////////
-    // Initialise SpeakerService avec une référence vers le bus I2S partagé.
-    SpeakerService(I2SClass& i2s): _i2s(i2s) {}
+    // Initialise SpeakerService avec une référence vers le bus audio partagé.
+    SpeakerService(AudioBus& bus): _bus(bus) {}
 
     ////////////////////////////////////////////////////////////////////////////
     // Met à jour le volume logiciel s'il est compris entre 0.0 et 1.0.
@@ -46,8 +46,10 @@ public:
 
     ////////////////////////////////////////////////////////////////////////////
     // Convertit un flux PCM 16-bit par lots de 256 échantillons et l'envoie
-    // sur le bus I2S pour lecture sur le haut-parleur.
+    // sur le canal TX I2S pour lecture sur le haut-parleur.
     void playSound(int16_t *data, size_t size) {
+        if (_bus.txChan == nullptr) return;
+
         const size_t bufferSize = 256;
         int32_t convertedTab[256];
 
@@ -55,7 +57,23 @@ public:
         for (size_t x = 0; x < nbOfCellul; x++) {
             size_t itemSize = x < nbOfCellul - 1 ? bufferSize : size - bufferSize * x;
             _changeVolumeAndBit(&data[x * bufferSize], itemSize, convertedTab, bufferSize);
-            _i2s.write(convertedTab, itemSize * sizeof(int32_t));
+
+            const uint8_t *src = reinterpret_cast<const uint8_t *>(convertedTab);
+            size_t totalBytes = itemSize * sizeof(int32_t);
+            size_t totalWritten = 0;
+
+            while (totalWritten < totalBytes) {
+                size_t bytesWritten = 0;
+                esp_err_t err = i2s_channel_write(
+                    _bus.txChan,
+                    src + totalWritten,
+                    totalBytes - totalWritten,
+                    &bytesWritten,
+                    1000
+                );
+                if (err != ESP_OK || bytesWritten == 0) break;
+                totalWritten += bytesWritten;
+            }
         }
     }
 };

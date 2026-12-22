@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ESP_I2S.h"
+#include "config/AudioBusConfig.hpp"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -10,20 +10,33 @@
 // et sa conversion en échantillons PCM 16-bit.
 class MicService {
 private:
-  I2SClass& _i2s;
+  AudioBus& _bus;
   float _moyenne = 0.0f;
   bool _isFirstValue = true;
 
   //////////////////////////////////////////////////////////////////////////////
-  // Lit un bloc d'octets bruts depuis le bus I2S dans un tampon int32_t
+  // Lit un bloc d'octets bruts depuis le canal RX I2S dans un tampon int32_t
   // et retourne le nombre d'octets effectivement lus.
   size_t convertAndListen(int32_t *buffer, size_t nbByteToRead) {
-      size_t bytesReallyReaded = _i2s.readBytes(
-          reinterpret_cast<char *>(buffer),
-          nbByteToRead
-      );
+      if (_bus.rxChan == nullptr) return 0;
 
-      return bytesReallyReaded;
+      uint8_t *dst = reinterpret_cast<uint8_t *>(buffer);
+      size_t totalRead = 0;
+
+      while (totalRead < nbByteToRead) {
+          size_t bytesRead = 0;
+          esp_err_t err = i2s_channel_read(
+              _bus.rxChan,
+              dst + totalRead,
+              nbByteToRead - totalRead,
+              &bytesRead,
+              1000
+          );
+          if (err != ESP_OK || bytesRead == 0) break;
+          totalRead += bytesRead;
+      }
+
+      return totalRead;
   }
 
   //////////////////////////////////////////////////////////////////////////////
@@ -58,8 +71,8 @@ private:
 
 public:
   //////////////////////////////////////////////////////////////////////////////
-  // Initialise MicService avec une référence vers le bus I2S partagé.
-  MicService(I2SClass& i2s): _i2s(i2s) {}
+  // Initialise MicService avec une référence vers le bus audio I2S partagé.
+  MicService(AudioBus& bus): _bus(bus) {}
 
   //////////////////////////////////////////////////////////////////////////////
   // Capture sampleCount échantillons audio par lots de 256 et remplit result

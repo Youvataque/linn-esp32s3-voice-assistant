@@ -2,7 +2,9 @@
 
 #include "assets/Emotion.hpp"
 #include "assets/PipecatActionType.hpp"
+#include "services/primitive/AdpcmService.hpp"
 #include "services/primitive/FaceService.hpp"
+#include "services/primitive/TailscaleService.hpp"
 #include "services/primitive/WsService.hpp"
 #include "workers/SpeakerWorker.hpp"
 #include <ArduinoJson.h>
@@ -12,37 +14,59 @@
 
 ////////////////////////////////////////////////////////////////////////////////
 // Service métier WebSocket dédié au protocole Pipecat (réception PCM audio
-// vers SpeakerWorker et dispatch des messages JSON de contrôle).
+// vers SpeakerWorker et dispatch des messages JSON de contrôle via Tailscale).
 class PipecatWsService: public WsService {
 private:
+    static constexpr const char *PIPECAT_HOST = "mathys-ia.tail19fd2a.ts.net";
+    static constexpr uint16_t PIPECAT_PORT = 7863;
+    static constexpr const char *PIPECAT_PATH = "/ws-robot/";
 
     SpeakerWorker& _speaker;
     FaceService& _face;
+    TailscaleService& _tailscale;
 
 public:
 
     ////////////////////////////////////////////////////////////////////////////
-    // Initialise PipecatWsService avec le client WebSocket, Speaker et Face.
-    PipecatWsService(
-        WebSocketsClient& wsClient,
-        SpeakerWorker& speaker,
-        FaceService& face
-    ): WsService(wsClient), _speaker(speaker), _face(face) {}
-
-    ////////////////////////////////////////////////////////////////////////////
-    // Ouvre la session WebSocket vers le serveur Pipecat local (port 7863).
-    void begin() {
-        WsService::begin(
-            "192.168.1.207",
-            7863,
-            "/ws-robot/"
-        );
+    // Retourne le nom d'hôte MagicDNS Tailscale du serveur Pipecat cible.
+    static constexpr const char *targetHost() {
+        return PIPECAT_HOST;
     }
 
     ////////////////////////////////////////////////////////////////////////////
-    // Rallume immédiatement l'écran et active la connexion WebSocket Pipecat.
+    // Initialise PipecatWsService avec WebSocket, Speaker, Face et Tailscale.
+    PipecatWsService(
+        WebSocketsClient& wsClient,
+        SpeakerWorker& speaker,
+        FaceService& face,
+        TailscaleService& tailscale
+    ): WsService(wsClient), _speaker(speaker), _face(face), _tailscale(tailscale) {}
+
+    ////////////////////////////////////////////////////////////////////////////
+    // Prépare le client WebSocket (l'IP 100.x.y.z est résolue via MagicDNS
+    // Tailscale lors de chaque appel à connect()).
+    void begin() {
+        WsService::begin(PIPECAT_HOST, PIPECAT_PORT, PIPECAT_PATH);
+    }
+
+    ////////////////////////////////////////////////////////////////////////////
+    // Résout l'hôte MagicDNS Pipecat, s'assure que le tunnel WireGuard est
+    // ouvert, rallume l'écran et lance la connexion WebSocket Pipecat.
     void connect() {
+        String peerIp = _tailscale.resolveHost(PIPECAT_HOST);
+        if (peerIp.isEmpty()) {
+            Serial.printf("[Pipecat] Cannot resolve %s (Tailscale not ready)\n", PIPECAT_HOST);
+            return;
+        }
+
         _face.wakeUp(false);
+        if (!_tailscale.ensurePeerTunnel(PIPECAT_HOST, 5000)) {
+            Serial.printf("[Pipecat] WireGuard handshake timeout for %s (%s)\n", PIPECAT_HOST, peerIp.c_str());
+        }
+        _tailscale.logPeerPath(PIPECAT_HOST);
+
+        Serial.printf("[Pipecat] Connecting to %s (%s:%u)\n", PIPECAT_HOST, peerIp.c_str(), PIPECAT_PORT);
+        WsService::begin(peerIp.c_str(), PIPECAT_PORT, PIPECAT_PATH);
         WsService::connect();
     }
 
@@ -63,10 +87,12 @@ public:
     }
 
     ////////////////////////////////////////////////////////////////////////////
-    // Convertit les trames binaires PCM 16-bit reçues de Pipecat et les pousse
-    // dans la file du haut-parleur.
+    // Décode les trames binaires IMA ADPCM reçues de Pipecat en PCM 16-bit
+    // par lots et les pousse dans la file du haut-parleur.
     void onBinReceived(const uint8_t *payload, size_t size) override {
-        _speaker.playSound(reinterpret_cast<const int16_t *>(payload), size / 2);
+        AdpcmService::decodeStream(payload, size, [this](const int16_t *pcm, size_t count) {
+            _speaker.playSound(pcm, count);
+        });
     }
 
     ////////////////////////////////////////////////////////////////////////////

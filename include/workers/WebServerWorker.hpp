@@ -1,5 +1,6 @@
 #pragma once
 
+#include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include "WebServer.h"
@@ -39,14 +40,15 @@ public:
     void start() {
         if (_taskHandle != nullptr) return ;
 
-        xTaskCreatePinnedToCore(
+        xTaskCreatePinnedToCoreWithCaps(
             taskEntry,
             "WebServer",
             8192,
             this,
             1,
             &_taskHandle,
-            0
+            0,
+            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT
         );
     }
 };

@@ -2,19 +2,26 @@
 
 #include "services/primitive/SpeakerService.hpp"
 #include "types/AudioChunk.hpp"
+#include <Arduino.h>
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/queue.h>
 
 ////////////////////////////////////////////////////////////////////////////////
-// Worker FreeRTOS gérant la lecture audio asynchrone sur le Core 1 via une
-// file FIFO de blocs AudioChunk transmise à SpeakerService.
+// Worker FreeRTOS gérant la lecture audio asynchrone sur Core 1 avec jitter
+// buffer (5G/VPN), fondu anti-ploc et file de référence AEC.
 class SpeakerWorker {
 private:
+    static constexpr UBaseType_t PLAY_QUEUE_DEPTH = 192;
+    static constexpr UBaseType_t JITTER_PREFILL_CHUNKS = 8;
+    static constexpr uint32_t PREFILL_FLUSH_MS = 130;
+    static constexpr size_t FADE_SAMPLES = 32;
+
     SpeakerService& _speaker;
     TaskHandle_t _taskHandle = nullptr;
     QueueHandle_t _queue = nullptr;
@@ -38,26 +45,94 @@ private:
     }
 
     ////////////////////////////////////////////////////////////////////////////
+    // Applique une rampe d'entrée de 2 ms pour supprimer tout clic de reprise.
+    static void applyFadeIn(AudioChunk& chunk) {
+        size_t n = std::min(FADE_SAMPLES, chunk.size);
+        for (size_t i = 0; i < n; i++) {
+            chunk.samples[i] = static_cast<int16_t>(
+                (static_cast<int32_t>(chunk.samples[i]) * static_cast<int32_t>(i))
+                / static_cast<int32_t>(n)
+            );
+        }
+    }
+
+    ////////////////////////////////////////////////////////////////////////////
+    // Construit un bloc de silence débutant par une rampe de sortie de 2 ms
+    // depuis lastSample vers 0 pour éviter tout "ploc" sur coupure réseau.
+    static void buildFadeOut(AudioChunk& chunk, int16_t lastSample) {
+        memset(chunk.samples, 0, sizeof(chunk.samples));
+        chunk.size = CHUNK_SIZE;
+        if (lastSample == 0) return;
+
+        for (size_t i = 0; i < FADE_SAMPLES; i++) {
+            int32_t rem = static_cast<int32_t>(FADE_SAMPLES - 1 - i);
+            chunk.samples[i] = static_cast<int16_t>(
+                (static_cast<int32_t>(lastSample) * rem) / static_cast<int32_t>(FADE_SAMPLES)
+            );
+        }
+    }
+
+    ////////////////////////////////////////////////////////////////////////////
     // Point d'entrée statique FreeRTOS redirigeant l'exécution vers run().
     static void taskEntry(void *param) {
         static_cast<SpeakerWorker *>(param)->run();
     }
 
     ////////////////////////////////////////////////////////////////////////////
-    // Boucle infinie dépilant les AudioChunk à jouer sur le HP, ou envoyant
-    // des blocs de silence quand la Queue est vide pour fixer la latence DMA.
+    // Boucle infinie dépilant les AudioChunk avec pré-buffering anti-jitter
+    // (~80 ms) et fondu doux anti-ploc en cas de file vide.
     void run() {
         AudioChunk empty{};
         empty.size = CHUNK_SIZE;
+        bool playing = false;
+        int16_t lastSample = 0;
+        uint32_t waitStartMs = 0;
 
         while (true) {
-            AudioChunk chunk;
+            if (!playing) {
+                UBaseType_t queued = uxQueueMessagesWaiting(_queue);
+                if (queued == 0) {
+                    waitStartMs = 0;
+                    _speaker.playSound(empty.samples, empty.size);
+                    pushRefChunk(empty);
+                    continue;
+                }
+
+                if (queued < JITTER_PREFILL_CHUNKS) {
+                    uint32_t now = millis();
+                    if (waitStartMs == 0) waitStartMs = now;
+                    if ((now - waitStartMs) < PREFILL_FLUSH_MS) {
+                        _speaker.playSound(empty.samples, empty.size);
+                        pushRefChunk(empty);
+                        continue;
+                    }
+                }
+
+                AudioChunk chunk{};
+                if (xQueueReceive(_queue, &chunk, 0) == pdTRUE) {
+                    applyFadeIn(chunk);
+                    _speaker.playSound(chunk.samples, chunk.size);
+                    lastSample = chunk.samples[chunk.size - 1];
+                    pushRefChunk(chunk);
+                    playing = true;
+                    waitStartMs = 0;
+                }
+                continue;
+            }
+
+            AudioChunk chunk{};
             if (xQueueReceive(_queue, &chunk, 0) == pdTRUE) {
                 _speaker.playSound(chunk.samples, chunk.size);
+                lastSample = chunk.samples[chunk.size - 1];
                 pushRefChunk(chunk);
             } else {
-                _speaker.playSound(empty.samples, empty.size);
-                pushRefChunk(empty);
+                AudioChunk fadeOut{};
+                buildFadeOut(fadeOut, lastSample);
+                _speaker.playSound(fadeOut.samples, fadeOut.size);
+                pushRefChunk(fadeOut);
+                lastSample = 0;
+                playing = false;
+                waitStartMs = 0;
             }
         }
     }
@@ -69,22 +144,31 @@ public:
     SpeakerWorker(SpeakerService& speaker): _speaker(speaker) {}
 
     ////////////////////////////////////////////////////////////////////////////
-    // Crée les Queues audio (16 blocs) et référence AFE (8 blocs) puis lance
-    // la tâche FreeRTOS sur le Core 1.
+    // Crée les Queues audio (32 blocs) et référence AFE (8 blocs) en PSRAM
+    // puis lance la tâche FreeRTOS sur le Core 1.
     void start() {
         if (_taskHandle != nullptr) return ;
 
-        _queue = xQueueCreate(16, sizeof(AudioChunk));
-        _afeQueue = xQueueCreate(8, sizeof(AudioChunk));
+        _queue = xQueueCreateWithCaps(
+            PLAY_QUEUE_DEPTH,
+            sizeof(AudioChunk),
+            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT
+        );
+        _afeQueue = xQueueCreateWithCaps(
+            8,
+            sizeof(AudioChunk),
+            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT
+        );
 
-        xTaskCreatePinnedToCore(
+        xTaskCreatePinnedToCoreWithCaps(
             taskEntry,
             "Speaker",
             4096,
             this,
             2,
             &_taskHandle,
-            1
+            1,
+            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT
         );
     }
 

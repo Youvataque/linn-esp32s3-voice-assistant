@@ -23,8 +23,6 @@ namespace FacePatterns {
 
     // Couleurs officielles de l'écran cathodique de Linn adaptées au contraste IPS.
     constexpr uint32_t COLOR_INK     = 0x000000U; // Fond CRT noir pur & lignes de balayage
-    constexpr uint32_t COLOR_GRID    = 0x080D18U; // Grille phosphorée très discrète
-    constexpr uint32_t COLOR_BEAM    = 0x101A30U; // Halo discret du faisceau cathodique
     constexpr uint32_t COLOR_PATTERN = 0x5D7DB8U; // Traits lumineux (yeux, bouche, sourcils)
     constexpr uint32_t COLOR_NAVY    = 0x2F4A7DU; // Accent secondaire assombri
     constexpr uint32_t COLOR_WHITE   = 0xFFFFFFU; // Flash blanc d'allumage CRT

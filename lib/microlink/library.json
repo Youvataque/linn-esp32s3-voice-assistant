@@ -1,0 +1,24 @@
+{
+  "name": "microlink",
+  "version": "2.3.0",
+  "description": "Tailscale-compatible WireGuard VPN client for ESP32 (MicroLink v2)",
+  "build": {
+    "srcDir": ".",
+    "includeDir": "include",
+    "srcFilter": [
+      "-<*>",
+      "+<src/*.c>",
+      "+<components/wireguard_lwip/src/*.c>",
+      "+<components/wireguard_lwip/src/crypto/refc/*.c>"
+    ],
+    "flags": [
+      "-Iinclude",
+      "-Isrc",
+      "-Icomponents/wireguard_lwip/src",
+      "-Icomponents/wireguard_lwip/src/crypto/refc",
+      "-DWIREGUARD_CRYPTO_REFC=1",
+      "-Wno-stringop-overread",
+      "-O2"
+    ]
+  }
+}
